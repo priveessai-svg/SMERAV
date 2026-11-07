@@ -919,9 +919,21 @@ const FILES = {
         done++;
       }catch(e){ failed++; }
     };
+    // Copies de réception des bordereaux d'envoi (champ receptionPdf)
+    const fixRec = async (key, e)=>{
+      if(!e || !e.receptionPdf || e.receptionStorePath) return;
+      try{
+        const up = await this.upload(e.receptionPdf, 'reception');
+        const back = await this.getBlob({storePath: up.storePath});
+        if(back.size !== up.size) throw new Error('vérification échouée');
+        map.set(key, {...e, receptionStorePath:up.storePath, receptionSize:up.size, receptionOk:true});
+        done++;
+      }catch(err){ failed++; }
+    };
     for(const p of (state.projects||[])){
       for(const d of (p.documents||[])) await fix('p'+p.id+':doc:'+d.id, d);
       for(const d of (p.pvDemande||[])) await fix('p'+p.id+':pv:'+d.id, d);
+      for(const e of (p.bordereauxEnvoi||[])) await fixRec('p'+p.id+':env:'+e.id, e);
     }
     const b = state.bibliotheque||{};
     for(const c of Object.keys(b)) for(const d of (b[c]||[])) await fix('b:'+c+':'+d.id, d);
@@ -936,6 +948,7 @@ function applyFileChanges(map){
     const q = {...p};
     if(p.documents) q.documents = p.documents.map(d=>map.get('p'+p.id+':doc:'+d.id)||d);
     if(p.pvDemande) q.pvDemande = p.pvDemande.map(d=>map.get('p'+p.id+':pv:'+d.id)||d);
+    if(p.bordereauxEnvoi) q.bordereauxEnvoi = p.bordereauxEnvoi.map(e=>map.get('p'+p.id+':env:'+e.id)||e);
     return q;
   });
   const biblio = {};
@@ -949,7 +962,8 @@ function applyFileChanges(map){
 function filesStatus(){
   let pending=0, ready=0;
   const scan = d=>{ if(!d||!d.dataUrl) return; if(!d.storePath) pending++; else if(d.storeOk) ready++; };
-  (state.projects||[]).forEach(p=>{ (p.documents||[]).forEach(scan); (p.pvDemande||[]).forEach(scan); });
+  const scanRec = e=>{ if(!e||!e.receptionPdf) return; if(!e.receptionStorePath) pending++; else if(e.receptionOk) ready++; };
+  (state.projects||[]).forEach(p=>{ (p.documents||[]).forEach(scan); (p.pvDemande||[]).forEach(scan); (p.bordereauxEnvoi||[]).forEach(scanRec); });
   Object.values(state.bibliotheque||{}).forEach(arr=>(arr||[]).forEach(scan));
   return {pending, ready};
 }
@@ -970,6 +984,7 @@ function runStrip(){
   (state.projects||[]).forEach(p=>{
     (p.documents||[]).forEach(d=>strip('p'+p.id+':doc:'+d.id, d));
     (p.pvDemande||[]).forEach(d=>strip('p'+p.id+':pv:'+d.id, d));
+    (p.bordereauxEnvoi||[]).forEach(e=>{ if(e.receptionPdf && e.receptionStorePath && e.receptionOk){ const n={...e}; delete n.receptionPdf; map.set('p'+p.id+':env:'+e.id, n); } });
   });
   Object.keys(state.bibliotheque||{}).forEach(c=>(state.bibliotheque[c]||[]).forEach(d=>strip('b:'+c+':'+d.id, d)));
   applyFileChanges(map);
@@ -5336,19 +5351,18 @@ function renderBordereauEnvoiSection(p, updateProject){
       if(!file){ cleanup(); return; }
       const reader = new FileReader();
       reader.onload = ev=>{
-        if(file.type === 'application/pdf'){
-          const newList = envs.map((x,xi)=>xi===idx?{...x,receptionPdf:ev.target.result,receptionDate:today()}:x);
-          updateProject({bordereauxEnvoi:newList});
-          notify('Copie de réception (PDF) enregistrée ✓');
-          cleanup();
-        } else {
-          buildPdfFromImage(ev.target.result, (pdfDataUrl)=>{
-            const newList = envs.map((x,xi)=>xi===idx?{...x,receptionPdf:pdfDataUrl,receptionDate:today()}:x);
+        const finish = async (pdfDataUrl)=>{
+          try{
+            notify('Envoi vers le stockage…');
+            const up = await FILES.upload(pdfDataUrl, 'reception');
+            const newList = envs.map((x,xi)=>xi===idx?{...x,receptionStorePath:up.storePath,receptionSize:up.size,receptionOk:true,receptionDate:today()}:x);
             updateProject({bordereauxEnvoi:newList});
-            notify('Copie de réception enregistrée (PDF) ✓');
-            cleanup();
-          });
-        }
+            notify('Copie de réception enregistrée ✓');
+          }catch(err){ alert('Échec de l\'envoi. Rien n\'a été perdu, réessayez.\n'+err.message); }
+          cleanup();
+        };
+        if(file.type === 'application/pdf'){ finish(ev.target.result); }
+        else { buildPdfFromImage(ev.target.result, finish); }
       };
       reader.readAsDataURL(file);
     };
@@ -5356,20 +5370,7 @@ function renderBordereauEnvoiSection(p, updateProject){
     input.click();
   }
 
-  function viewReception(env){
-    try {
-      const parts = env.receptionPdf.split(',');
-      const mime = parts[0].match(/:(.*?);/)[1];
-      const bin = atob(parts[1]);
-      const bytes = new Uint8Array(bin.length);
-      for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
-      const blob = new Blob([bytes],{type:mime});
-      const blobUrl = URL.createObjectURL(blob);
-      window.open(blobUrl,'_blank');
-    } catch(e){
-      window.open(env.receptionPdf,'_blank');
-    }
-  }
+  function viewReception(env){ FILES.open({dataUrl: env.receptionPdf, storePath: env.receptionStorePath}); }
 
   function openForm(item=null, idx=null){
     let f = item ? {...item, pieces:(item.pieces||[]).map(pc=>({...pc}))} : {num:'BE-'+String(envs.length+1).padStart(4,'0'),date:today(),destinataire:p.maitreOuvrage||'',objet:'',observation:'',pieces:[]};
@@ -5426,7 +5427,7 @@ function renderBordereauEnvoiSection(p, updateProject){
           el('td',{style:{fontWeight:600}},e.destinataire||'—'),
           el('td',{style:{color:'#6B7A99'}},e.objet||'—'),
           el('td',{style:{textAlign:'center'}},(e.pieces||[]).length),
-          el('td',{},e.receptionPdf
+          el('td',{},(e.receptionPdf||e.receptionStorePath)
             ? span({className:'badge',style:{background:'#10B98120',color:'#10B981',cursor:'pointer'},onclick:()=>viewReception(e)},'✓ Voir ('+fmtDate(e.receptionDate)+')')
             : span({style:{color:'#6B7A99',fontSize:11}},'—')
           ),
