@@ -1871,6 +1871,7 @@ function renderContent(){
 // ══════════════════════════════════════════
 const AUTH = {
   _ok: false,
+  _pinOk: false,
   _recovery: false,
   _email: '',
   isLoggedIn: () => AUTH._ok,
@@ -1894,6 +1895,8 @@ const AUTH = {
     try{ await supa.auth.signOut(); }catch(e){}
     try{ if(DB._idb) DB._idb.close(); }catch(e){}
     try{ sessionStorage.removeItem('smerav_nav'); }catch(e){}
+    try{ sessionStorage.removeItem('smerav_pinok'); }catch(e){}
+    AUTH._pinOk=false;
     let done = false;
     const go = ()=>{ if(!done){ done=true; location.reload(); } };
     try{
@@ -1903,6 +1906,16 @@ const AUTH = {
     setTimeout(go, 1500);
   }
 };
+try{ if(sessionStorage.getItem('smerav_pinok')==='1') AUTH._pinOk = true; }catch(e){}
+
+// Hash du code PIN (SHA-256 + email comme sel) — on ne stocke jamais le code en clair
+async function hashPin(pin){
+  try{
+    const enc = new TextEncoder().encode((AUTH._email||'')+':'+(pin||'')+':smerav-pin-v1');
+    const buf = await crypto.subtle.digest('SHA-256', enc);
+    return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+  }catch(e){ return 'plain:'+(pin||''); }
+}
 
 function authShell(children){
   return div({style:{minHeight:'100vh',background:'#0F1628',display:'flex',alignItems:'center',justifyContent:'center',padding:20}},
@@ -1987,6 +2000,47 @@ function renderNewPassword(){
     p1, p2, msg,
     el('button',{style:{width:'100%',padding:'13px',background:'#10B981',color:'#fff',border:'none',borderRadius:10,fontWeight:800,fontSize:15,cursor:'pointer'},onclick:go},'Enregistrer le mot de passe')
   ]));
+}
+
+// Écran du 2e verrou : code PIN demandé à chaque ouverture, en plus du mot de passe
+function renderPinLock(){
+  const app = document.getElementById('app');
+  app.innerHTML='';
+  const pin = el('input',{type:'password',inputmode:'numeric',autocomplete:'off',placeholder:'••••',maxLength:6,
+    style:{...AUTH_INPUT,textAlign:'center',letterSpacing:10,fontSize:24,marginBottom:12}});
+  pin.addEventListener('input',e=>{ e.target.value=e.target.value.replace(/\D/g,''); });
+  const msg = div({style:{color:'#EF4444',fontSize:12,marginBottom:12,textAlign:'center',minHeight:16}});
+  const go = async ()=>{
+    const v=(pin.value||'').trim();
+    if(!v){ msg.textContent='Entrez votre code'; return; }
+    const h = await hashPin(v);
+    if(getSettings() && h === getSettings().pinHash){
+      AUTH._pinOk = true;
+      try{ sessionStorage.setItem('smerav_pinok','1'); }catch(e){}
+      render();
+    } else { msg.textContent='❌ Code incorrect'; pin.value=''; }
+  };
+  pin.addEventListener('keydown',e=>{ if(e.key==='Enter') go(); });
+  const forgot = async ()=>{
+    const pwd = prompt('Code oublié ? Entrez le mot de passe du compte pour déverrouiller :');
+    if(pwd===null || !pwd) return;
+    const { error } = await supa.auth.signInWithPassword({ email: AUTH._email, password: pwd });
+    if(error){ msg.textContent='❌ Mot de passe incorrect'; return; }
+    AUTH._pinOk = true;
+    try{ sessionStorage.setItem('smerav_pinok','1'); }catch(e){}
+    try{ notify('Déverrouillé — pensez à définir un nouveau code dans Mon Profil.'); }catch(e){}
+    render();
+  };
+  app.appendChild(authShell([
+    div({style:{textAlign:'center',fontSize:30,marginBottom:8}},'🔒'),
+    div({style:{textAlign:'center',color:'#fff',fontSize:15,fontWeight:700,marginBottom:4}},'Code de sécurité'),
+    div({style:{textAlign:'center',color:'#6B7A99',fontSize:12,marginBottom:18}},"Entrez votre code PIN pour accéder à l'application"),
+    pin, msg,
+    el('button',{style:{width:'100%',padding:'13px',background:'#E8730A',color:'#fff',border:'none',borderRadius:10,fontWeight:800,fontSize:15,cursor:'pointer'},onclick:go},'🔓 Déverrouiller'),
+    div({style:{textAlign:'center',marginTop:14,fontSize:12,color:'#6B7A99',cursor:'pointer',textDecoration:'underline'},onclick:forgot},'Code oublié ?'),
+    div({style:{textAlign:'center',marginTop:10,fontSize:12,color:'#6B7A99',cursor:'pointer'},onclick:()=>AUTH.logout()},'Se déconnecter')
+  ]));
+  setTimeout(()=>{ try{ pin.focus(); }catch(e){} },100);
 }
 
 // ── ACCÈS RESTREINT "CHEF DE CHANTIER" (Pointage uniquement) ──────────────
@@ -2131,6 +2185,7 @@ function render(){
   if(!AUTH.isLoggedIn()){ if(isPointage) renderPointageOnly(); else renderLogin(); return; }
   if(!DB._loaded){ renderLoadError(); return; }
   if(isPointage){ renderPointageOnly(); return; }
+  if(getSettings() && getSettings().pinHash && !AUTH._pinOk){ renderPinLock(); return; }
 
   const app = document.getElementById('app');
   app.innerHTML='';
@@ -5201,6 +5256,7 @@ function renderProfil(){
   const editing = renderProfil._editing;
   let ef = editing ? {...s} : null;
   let newPwd = '', confirmPwd = '';
+  let pinVal = '', pinVal2 = '';
 
   // Security tab (Supabase Auth)
   const secContent = div({},
@@ -5246,6 +5302,83 @@ function renderProfil(){
     ),
     div({style:{fontSize:12,color:'#6B7A99',lineHeight:1.6}},
       "En cas d'oubli, cliquez sur « Mot de passe oublié ? » sur l'écran de connexion : un lien de réinitialisation est envoyé à votre email."
+    ),
+
+    div({style:{display:'flex',alignItems:'center',gap:10,margin:'32px 0 16px'}},
+      span({style:{fontSize:20}}, '🔒'),
+      span({style:{fontWeight:700,fontSize:15,color:'#1A2540'}}, 'CODE PIN (2e VERROU)')
+    ),
+    div({style:{fontSize:12,color:'#6B7A99',marginBottom:16,lineHeight:1.6}},
+      s.pinHash ? 'Un code PIN est actif : il est demandé à chaque ouverture, en plus du mot de passe.'
+                : "Ajoutez un code à 4-6 chiffres, demandé à chaque ouverture en plus du mot de passe. Même si quelqu'un accède à votre email, il ne pourra pas entrer sans ce code."),
+    div({style:{marginBottom:12}},
+      div({style:{fontSize:11,fontWeight:700,color:'#6B7A99',textTransform:'uppercase',marginBottom:6}}, s.pinHash?'NOUVEAU CODE (4 à 6 chiffres)':'CODE PIN (4 à 6 chiffres)'),
+      Object.assign(el('input',{type:'password',inputmode:'numeric',maxLength:6,placeholder:'••••',
+        style:{padding:'12px 16px',fontSize:16,borderRadius:10,border:'1.5px solid #E5E9F2',background:'#F8FAFD',width:'100%',outline:'none',letterSpacing:6}}),
+        {oninput:e=>{pinVal=e.target.value.replace(/\D/g,'');e.target.value=pinVal;}})
+    ),
+    div({style:{marginBottom:16}},
+      div({style:{fontSize:11,fontWeight:700,color:'#6B7A99',textTransform:'uppercase',marginBottom:6}}, 'CONFIRMATION'),
+      Object.assign(el('input',{type:'password',inputmode:'numeric',maxLength:6,placeholder:'••••',
+        style:{padding:'12px 16px',fontSize:16,borderRadius:10,border:'1.5px solid #E5E9F2',background:'#F8FAFD',width:'100%',outline:'none',letterSpacing:6}}),
+        {oninput:e=>{pinVal2=e.target.value.replace(/\D/g,'');e.target.value=pinVal2;}})
+    ),
+    div({style:{display:'flex',gap:10,flexWrap:'wrap'}},
+      el('button',{onclick:async()=>{
+        if(pinVal.length<4){alert('Le code doit avoir au moins 4 chiffres');return;}
+        if(pinVal!==pinVal2){alert('Les deux codes ne correspondent pas');return;}
+        const h = await hashPin(pinVal);
+        AUTH._pinOk=true; try{ sessionStorage.setItem('smerav_pinok','1'); }catch(e){}
+        setState({settings:{...state.settings, pinHash:h}});
+        try{ DB.flushNow(); }catch(e){}
+        notify('Code PIN activé ✓');
+      },style:{flex:1,minWidth:150,padding:'14px',background:'#2563EB',color:'#fff',border:'none',borderRadius:12,fontWeight:800,fontSize:14,cursor:'pointer'}},
+      s.pinHash?'CHANGER LE CODE':'ACTIVER LE CODE'),
+      s.pinHash ? el('button',{onclick:()=>{
+        if(!confirm('Désactiver le code PIN ?')) return;
+        const ns={...state.settings}; delete ns.pinHash;
+        try{ sessionStorage.removeItem('smerav_pinok'); }catch(e){}
+        setState({settings:ns});
+        try{ DB.flushNow(); }catch(e){}
+        notify('Code PIN désactivé');
+      },style:{padding:'14px 18px',background:'#FEE2E2',color:'#DC2626',border:'none',borderRadius:12,fontWeight:800,fontSize:14,cursor:'pointer'}},'DÉSACTIVER') : null
+    )
+  );
+
+  const row = (label,val)=> div({style:{display:'flex',justifyContent:'space-between',gap:12,padding:'11px 0',borderBottom:'1px solid #EEF1F6'}},
+    span({style:{fontSize:12,color:'#6B7A99',fontWeight:600}}, label),
+    span({style:{fontSize:13,color:'#1A2540',fontWeight:700,textAlign:'right',wordBreak:'break-word'}}, (val==null||val==='')?'\u2014':String(val))
+  );
+  const infoContent = div({},
+    div({style:{display:'flex',alignItems:'center',gap:10,marginBottom:16}},
+      span({style:{fontSize:20}}, '\ud83c\udfe2'),
+      span({style:{fontWeight:700,fontSize:15,color:'#1A2540'}}, "COORDONN\u00c9ES DE L'ENTREPRISE")
+    ),
+    div({className:'card',style:{padding:'4px 18px 10px',marginBottom:20}},
+      row('Soci\u00e9t\u00e9', s.nom),
+      row('Adresse', s.adresse),
+      row('Ville', s.ville),
+      row('T\u00e9l\u00e9phone', s.tel),
+      row('Email', s.email),
+      row('Titulaire du March\u00e9', s.titulaire)
+    ),
+    div({style:{display:'flex',alignItems:'center',gap:10,marginBottom:16}},
+      span({style:{fontSize:20}}, '\ud83e\uddfe'),
+      span({style:{fontWeight:700,fontSize:15,color:'#1A2540'}}, 'IDENTIFIANTS L\u00c9GAUX & FISCAUX')
+    ),
+    div({className:'card',style:{padding:'4px 18px 10px',marginBottom:20}},
+      row('I.C.E', s.ice),
+      row('R.C', s.rc),
+      row('I.F', s.if_),
+      row('Patente', s.tp),
+      row('CNSS', s.cnss),
+      row('Capital', s.capital),
+      row('R.I.B', s.rib)
+    ),
+    div({style:{fontSize:12,color:'#6B7A99',lineHeight:1.6,background:'#EFF6FF',border:'1px solid #DBEAFE',borderRadius:10,padding:'12px 14px'}},
+      "\u270f\ufe0f Pour modifier ces informations, allez dans ",
+      span({style:{color:'#2563EB',fontWeight:800,cursor:'pointer',textDecoration:'underline'},onclick:()=>setState({page:'parametres'})}, 'Param\u00e8tres'),
+      "."
     )
   );
 
@@ -5254,7 +5387,7 @@ function renderProfil(){
     div({style:{background:'linear-gradient(135deg,#1e40af,#2563EB)',borderRadius:16,marginBottom:24,overflow:'hidden'}},
       // Top: MODIFIER button
       div({style:{display:'flex',justifyContent:'flex-end',padding:'12px 16px 0'}},
-        el('button',{onclick:()=>{renderProfil._editing=!renderProfil._editing;renderProfil._tab='info';render();},
+        el('button',{onclick:()=>{setState({page:'parametres'});},
           style:{background:'rgba(255,255,255,0.15)',border:'1.5px solid rgba(255,255,255,0.4)',borderRadius:8,padding:'7px 14px',color:'#fff',fontSize:12,fontWeight:800,cursor:'pointer',display:'flex',alignItems:'center',gap:6}},
           [el('span',{},'⚙️'), el('span',{},'MODIFIER')]
         )
@@ -6487,7 +6620,7 @@ function renderRapportSection(p, updateProject){
 // Start — vérifier la session Supabase avant tout chargement de données
 supa.auth.onAuthStateChange((event, session)=>{
   if(event==='PASSWORD_RECOVERY'){ AUTH._recovery = true; AUTH._ok = true; try{ render(); }catch(e){} }
-  if(event==='SIGNED_OUT'){ AUTH._ok = false; }
+  if(event==='SIGNED_OUT'){ AUTH._ok = false; AUTH._pinOk = false; try{ sessionStorage.removeItem('smerav_pinok'); }catch(e){} }
 });
 supa.auth.getSession().then(({data})=>{
   AUTH._ok = !!(data && data.session);
