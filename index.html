@@ -3540,7 +3540,10 @@ function renderAppelsOffres(){
   return div({},
     div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:10,marginBottom:6}},
       div({style:{fontSize:18,fontWeight:900}},"📋 Appels d'offres"),
-      btn("+ Nouvel appel d'offres",'btn-orange',()=>openForm(null,null))
+      div({style:{display:'flex',gap:8,flexWrap:'wrap'}},
+        btn("🔎 Chercher sur marchespublics.gov.ma",'btn-blue',()=>window.open('https://marchespublics.gov.ma/index.php?page=entreprise.EntrepriseAdvancedSearch&searchAnnCons','_blank','noopener')),
+        btn("+ Nouvel appel d'offres",'btn-orange',()=>openForm(null,null))
+      )
     ),
     div({style:{color:C.muted,fontSize:12.5,marginBottom:16}},"Recherchez un appel d'offres, suivez les échéances, et générez tous les documents (Acte d'engagement, Déclaration, Bordereau Excel, Lettre de soumission...) pré-remplis avec vos données."),
     (soon.length||late.length) ? div({style:{background:'#FFF7ED',border:'1px solid #FED7AA',borderRadius:12,padding:'12px 16px',marginBottom:16,fontSize:13,color:'#92400E'}},
