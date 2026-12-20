@@ -3202,13 +3202,38 @@ function renderAppelsOffres(){
   const s = state.settings||{};
   const STATUTS = ['En préparation','Soumis','Gagné','Perdu'];
   const STCOL = {'En préparation':C.muted,'Soumis':C.blue,'Gagné':C.green,'Perdu':C.red};
+  const Q = renderAppelsOffres._q || (renderAppelsOffres._q={search:'',statut:'',sort:'deadline'});
   function save(next){ setState({settings:{...state.settings, appelsOffres:next}}); }
   function esc(t){ return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function fn(x){ return String(x||'AO').replace(/[\\/:*?"<>|]+/g,'-').slice(0,55); }
   function triggerDownload(blob, name){ const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); document.body.removeChild(a); }
   function words(n){ try{ return (typeof numToWords==='function') ? numToWords(n) : ''; }catch(e){ return ''; } }
   function totalsOf(item){ const ht=(item.lignes||[]).reduce((a,l)=>a+(+l.qte||0)*(+l.pu||0),0); return {ht, tva:ht*0.2, ttc:ht*1.2}; }
 
-  // ── Génération Excel (Bordereau / Estimation) ──
+  // ── Échéances (date d'ouverture des plis = délai de dépôt) ──
+  function deadlineInfo(item){
+    if(!item.dateOuverture) return null;
+    const t0=new Date(); t0.setHours(0,0,0,0);
+    const d=new Date(item.dateOuverture+'T00:00:00');
+    if(isNaN(d)) return null;
+    return { diff: Math.round((d-t0)/86400000), date:item.dateOuverture };
+  }
+  function deadlineBadge(item){
+    const di=deadlineInfo(item); if(!di) return span({style:{color:C.muted,fontSize:11}},'—');
+    const final = item.statut==='Gagné'||item.statut==='Perdu';
+    let color=C.muted, txt='dans '+di.diff+' j';
+    if(di.diff<0){ color=C.red; txt='Dépassé'; }
+    else if(di.diff===0){ color=C.red; txt="Aujourd'hui"; }
+    else if(di.diff<=3){ color=C.red; }
+    else if(di.diff<=7){ color=C.orange; }
+    if(final) color=C.muted;
+    return div({style:{display:'flex',flexDirection:'column',gap:2}},
+      span({style:{fontSize:11,color:C.muted}}, fmtDate(di.date)),
+      final?null:span({style:{display:'inline-block',background:color+'22',color:color,padding:'2px 8px',borderRadius:12,fontSize:10,fontWeight:800,width:'fit-content'}}, '⏰ '+txt)
+    );
+  }
+
+  // ── Documents Word / Excel (pré-remplis avec vos données) ──
   function genEstimationExcel(item){
     const t=totalsOf(item);
     const rows=(item.lignes||[]).map((l,i)=>`<tr><td style="text-align:center">${i+1}</td><td>${esc(l.designation)}</td><td style="text-align:center">${esc(l.unite||'')}</td><td style="text-align:right">${fmtN(+l.qte||0)}</td><td style="text-align:right">${fmtN(+l.pu||0)}</td><td style="text-align:right">${fmtN((+l.qte||0)*(+l.pu||0))}</td></tr>`).join('');
@@ -3222,16 +3247,12 @@ function renderAppelsOffres(){
       `</table>`;
     const html="<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:x='urn:schemas-microsoft-com:office:excel'><head><meta charset='UTF-8'><style>table{border-collapse:collapse;}td{border:1px solid #000;padding:4px 6px;font-size:11pt;}</style></head><body>"+body+"</body></html>";
     const blob=new Blob([String.fromCharCode(65279)+html],{type:'application/vnd.ms-excel;charset=utf-8'});
-    triggerDownload(blob, 'Estimation - '+(item.objet||'AO').replace(/[\\/:*?"<>|]+/g,'-').slice(0,60)+'.xls');
+    triggerDownload(blob, 'Estimation - '+fn(item.objet)+'.xls');
     notify('Estimation Excel téléchargée ✓');
   }
-
-  // ── Génération Word (Acte / Déclaration) ──
   function downloadWord(inner, filename){
     const doc="<!DOCTYPE html><html><head><meta charset='utf-8'><style>body{font-family:'Times New Roman',serif;font-size:12pt;line-height:1.5;} h1{text-align:center;font-size:15pt;text-decoration:underline;} table{border-collapse:collapse;width:100%;} td,th{border:1px solid #000;padding:5px 8px;font-size:11pt;} .nb{border:none;} .r{text-align:right;} .c{text-align:center;}</style></head><body>"+inner+"</body></html>";
-    try{
-      if(window.htmlDocx && window.htmlDocx.asBlob){ triggerDownload(window.htmlDocx.asBlob(doc), filename+'.docx'); notify('Document Word téléchargé ✓'); return; }
-    }catch(e){}
+    try{ if(window.htmlDocx && window.htmlDocx.asBlob){ triggerDownload(window.htmlDocx.asBlob(doc), filename+'.docx'); notify('Document Word téléchargé ✓'); return; } }catch(e){}
     const w="<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word'><head><meta charset='UTF-8'></head><body>"+inner+"</body></html>";
     triggerDownload(new Blob([String.fromCharCode(65279)+w],{type:'application/msword'}), filename+'.doc');
     notify('Document Word téléchargé ✓');
@@ -3258,7 +3279,7 @@ function renderAppelsOffres(){
       <p>Soit la somme, toutes taxes comprises, de : <b>${esc(words(t.ttc))}</b>.</p>
       <p style="margin-top:40px">Fait à ${esc(s.ville||'..................')}, le ..............................</p>
       <p style="text-align:right;margin-top:20px">Signature et cachet du concurrent<br><br><br>${esc(sign)}</p>`;
-    downloadWord(inner, "Acte d'engagement - "+(item.objet||'AO').replace(/[\\/:*?"<>|]+/g,'-').slice(0,50));
+    downloadWord(inner, "Acte d'engagement - "+fn(item.objet));
   }
   function genDeclaration(item){
     const sign=item.signataire||s.signataire||'..................................................';
@@ -3275,16 +3296,53 @@ function renderAppelsOffres(){
       <p>6) Certifier l'exactitude des renseignements contenus dans la présente déclaration et dans les pièces du dossier de candidature.</p>
       <p style="margin-top:40px">Fait à ${esc(s.ville||'..................')}, le ..............................</p>
       <p style="text-align:right;margin-top:20px">Signature et cachet du concurrent<br><br><br>${esc(sign)}</p>`;
-    downloadWord(inner, "Declaration sur l'honneur - "+(item.objet||'AO').replace(/[\\/:*?"<>|]+/g,'-').slice(0,50));
+    downloadWord(inner, "Declaration sur l'honneur - "+fn(item.objet));
   }
+  function genLettreSoumission(item){
+    const sign=item.signataire||s.signataire||'..................................................';
+    const inner=`<h1>LETTRE DE SOUMISSION</h1>
+      <p><b>Objet :</b> ${esc(item.objet||'—')}<br><b>Maître d'ouvrage :</b> ${esc(item.maitreOuvrage||'—')}</p>
+      <p>Je soussigné, <b>${esc(sign)}</b>, agissant au nom et pour le compte de la société :</p>
+      <p>${societeBlock()}</p>
+      <p>Après avoir pris connaissance de l'ensemble des pièces du dossier d'appel d'offres relatif au marché cité en objet, je déclare soumissionner au présent appel d'offres et m'engager à exécuter les prestations conformément aux clauses du cahier des charges.</p>
+      <p>Je demeure engagé par la présente soumission pendant le délai de validité des offres fixé par le règlement de la consultation.</p>
+      <p style="margin-top:40px">Fait à ${esc(s.ville||'..................')}, le ..............................</p>
+      <p style="text-align:right;margin-top:20px">Signature et cachet du concurrent<br><br><br>${esc(sign)}</p>`;
+    downloadWord(inner, "Lettre de soumission - "+fn(item.objet));
+  }
+  function genBordereauPieces(item, clArg){
+    const cl = clArg || getChecklist(item);
+    const sign=item.signataire||s.signataire||'';
+    const rows=cl.map((p,i)=>`<tr><td class="c">${i+1}</td><td>${esc(p.label)}</td><td class="c">${esc(p.cat||'')}</td><td class="c">${p.done?'Oui':''}</td></tr>`).join('');
+    const inner=`<h1>BORDEREAU DES PIÈCES DU DOSSIER</h1>
+      <p><b>Objet :</b> ${esc(item.objet||'—')}<br><b>Maître d'ouvrage :</b> ${esc(item.maitreOuvrage||'—')}<br><b>Soumissionnaire :</b> ${esc(s.titulaire||s.nom||'')}</p>
+      <table><tr style="background:#d0d0d0;font-weight:bold"><td class="c">N°</td><td>Désignation de la pièce</td><td class="c">Dossier</td><td class="c">Fournie</td></tr>${rows}</table>
+      <p style="margin-top:40px">Fait à ${esc(s.ville||'..................')}, le ..............................</p>
+      <p style="text-align:right;margin-top:20px">Signature et cachet<br><br><br>${esc(sign)}</p>`;
+    downloadWord(inner, "Bordereau des pieces - "+fn(item.objet));
+  }
+
+  // ── Liste des pièces (checklist) ──
+  const DEFAULT_PIECES = [
+    {label:"Déclaration sur l'honneur", cat:'Administratif'},
+    {label:"Attestation de régularité fiscale", cat:'Administratif'},
+    {label:"Attestation CNSS", cat:'Administratif'},
+    {label:"Certificat d'immatriculation au R.C (modèle J)", cat:'Administratif'},
+    {label:"Récépissé / attestation de caution provisoire", cat:'Administratif'},
+    {label:"Moyens humains et matériels", cat:'Technique'},
+    {label:"Références et attestations de bonne exécution", cat:'Technique'},
+    {label:"Qualification et classification (si exigée)", cat:'Technique'},
+    {label:"Acte d'engagement", cat:'Financier'},
+    {label:"Bordereau des prix - détail estimatif", cat:'Financier'}
+  ];
+  function getChecklist(item){ return (item.checklist && item.checklist.length) ? item.checklist : DEFAULT_PIECES.map(p=>({...p,done:false})); }
 
   // ── Éditeur d'estimation (lignes de prix) ──
   function openEstimation(item, idx){
     const lignes = (item.lignes||[]).map(l=>({...l}));
     function persist(){ const next=list.slice(); next[idx]={...item, lignes:lignes.map(l=>({...l}))}; save(next); }
     function build(){
-      const t={ht:lignes.reduce((a,l)=>a+(+l.qte||0)*(+l.pu||0),0)};
-      t.tva=t.ht*0.2; t.ttc=t.ht*1.2;
+      const t={ht:lignes.reduce((a,l)=>a+(+l.qte||0)*(+l.pu||0),0)}; t.tva=t.ht*0.2; t.ttc=t.ht*1.2;
       const rows=lignes.map((l,i)=>el('tr',{style:{borderTop:'1px solid '+C.border}},
         el('td',{style:{padding:'4px',textAlign:'center',color:C.muted}},String(i+1)),
         el('td',{style:{padding:'4px'}},Object.assign(el('input',{value:l.designation||'',style:{width:'100%'}}),{oninput:e=>l.designation=e.target.value})),
@@ -3308,24 +3366,27 @@ function renderAppelsOffres(){
           div({style:{color:C.orange}},'TTC : ',el('b',{},fmtN(t.ttc)))
         ),
         div({style:{display:'flex',gap:10,justifyContent:'flex-end',flexWrap:'wrap'}},
-          btn('Fermer','btn-gray',()=>setState({modal:null})),
+          btn('Fermer','btn-gray',()=>openDetail(item, idx)),
           btn('📊 Exporter Excel','btn-green',()=>{persist();genEstimationExcel({...item,lignes})}),
-          btn('💾 Enregistrer','btn-orange',()=>{persist();setState({modal:null});notify('Estimation enregistrée ✓');})
+          btn('💾 Enregistrer','btn-orange',()=>{persist();notify('Estimation enregistrée ✓');openDetail({...item,lignes}, idx);})
         )
       );
     }
-    function refresh(){ setState({modal:{title:"Estimation / Bordereau des prix",content:build()}}); }
+    function refresh(){ setState({modal:{title:"Estimation / Bordereau des prix",content:build(),wide:true}}); }
     refresh();
   }
 
   function openForm(item, idx){
-    const f = item ? {...item} : {id:Date.now(), objet:'', maitreOuvrage:'', montantEstime:0, dateOuverture:'', cautionProvisoire:0, statut:'En préparation', signataire:(s.signataire||''), note:''};
+    const f = item ? {...item} : {id:Date.now(), reference:'', objet:'', maitreOuvrage:'', montantEstime:0, dateOuverture:'', cautionProvisoire:0, statut:'En préparation', signataire:(s.signataire||''), note:''};
     const inp=(label,key,type)=>div({},el('label',{className:'lbl'},label),Object.assign(el('input',{type:type||'text',value:f[key]!=null?f[key]:''}),{oninput:e=>f[key]=(type==='number'? +e.target.value : e.target.value)}));
     const fEl=div({style:{display:'flex',flexDirection:'column',gap:12}},
+      div({className:'grid-2'},
+        inp("Référence / N° de l'AO",'reference'),
+        inp('Date ouverture des plis','dateOuverture','date')
+      ),
       inp("Objet de l'appel d'offres",'objet'),
       div({className:'grid-2'},
         inp("Maître d'ouvrage",'maitreOuvrage'),
-        inp('Date ouverture des plis','dateOuverture','date'),
         inp('Montant estimé (MAD)','montantEstime','number'),
         inp('Caution provisoire (MAD)','cautionProvisoire','number'),
         div({},el('label',{className:'lbl'},'Statut'),(()=>{const sel=el('select',{});STATUTS.forEach(st=>{const o=el('option',{},st);if(st===f.statut)o.selected=true;sel.appendChild(o);});sel.oninput=e=>f.statut=e.target.value;return sel;})())
@@ -3343,59 +3404,164 @@ function renderAppelsOffres(){
     );
     setState({modal:{title:item?"Modifier l'appel d'offres":"Nouvel appel d'offres",content:fEl}});
   }
+
   function convertToProject(item, idx){
     if(!confirm("Convertir cet appel d'offres en projet ? (l'appel sera marqué « Gagné »)")) return;
-    const proj = {id:Date.now(), ref:'AO-'+(item.id||Date.now()), nom:item.objet||'Projet', client:item.maitreOuvrage||'', maitreOuvrage:item.maitreOuvrage||'', budget:+item.montantEstime||0, progression:0, statut:'En cours', dateDebut:today(), charges:[], attachements:[], decomptes:[], documents:[]};
+    const proj = {id:Date.now(), ref:(item.reference||'AO-'+(item.id||Date.now())), nom:item.objet||'Projet', client:item.maitreOuvrage||'', maitreOuvrage:item.maitreOuvrage||'', budget:+item.montantEstime||0, progression:0, statut:'En cours', dateDebut:today(), charges:[], attachements:[], decomptes:[], documents:[]};
     const nextProjects=[...(state.projects||[]), proj];
     const next=list.slice(); next[idx]={...item, statut:'Gagné'};
     setState({projects:nextProjects, settings:{...state.settings, appelsOffres:next}});
     notify('Converti en projet ✓');
   }
-  const soumis = list.filter(a=>a.statut==='Soumis'||a.statut==='Gagné'||a.statut==='Perdu').length;
+
+  // ── Fiche détaillée d'un AO : tous les documents + checklist, au même endroit ──
+  function openDetail(item, idx){
+    const cl = getChecklist(item).map(p=>({...p}));
+    let newLabel='';
+    function persist(){ const next=list.slice(); next[idx]={...item, checklist:cl.map(p=>({...p}))}; save(next); }
+    function build(){
+      const di=deadlineInfo(item);
+      const t=totalsOf(item);
+      const docBtn=(txt,cls,fnc)=>btn(txt,cls,fnc,{style:{fontSize:12,padding:'8px 10px'}});
+      const clBox=div({style:{border:'1px solid '+C.border,borderRadius:10,overflow:'hidden'}});
+      const countEl=span({style:{fontWeight:800,color:C.orange}}, cl.filter(p=>p.done).length+'/'+cl.length);
+      cl.forEach((p,i)=>{
+        const lbl=span({style:{flex:1,fontSize:12.5,textDecoration:p.done?'line-through':'none',color:p.done?C.muted:'#1A2540'}}, p.label);
+        const cb=el('input',{type:'checkbox'}); cb.checked=!!p.done;
+        cb.onchange=e=>{ p.done=e.target.checked; lbl.style.textDecoration=p.done?'line-through':'none'; lbl.style.color=p.done?C.muted:'#1A2540'; countEl.textContent=cl.filter(x=>x.done).length+'/'+cl.length; };
+        clBox.appendChild(div({style:{display:'flex',alignItems:'center',gap:8,padding:'8px 10px',borderTop:i?'1px solid '+C.border:'none'}},
+          cb, lbl,
+          span({style:{fontSize:10,color:C.muted}},p.cat||''),
+          btn('✕','btn-red',()=>{ cl.splice(i,1); refresh(); },{style:{padding:'2px 6px',fontSize:10}})
+        ));
+      });
+      const addInput=Object.assign(el('input',{placeholder:'Ajouter une pièce...',style:{flex:1,padding:'9px 12px',border:'1px solid '+C.border,borderRadius:8,fontSize:13}}),{oninput:e=>newLabel=e.target.value});
+      return div({style:{display:'flex',flexDirection:'column',gap:16}},
+        // En-tête infos
+        div({style:{background:'#F8FAFD',border:'1px solid '+C.border,borderRadius:10,padding:'12px 14px'}},
+          div({style:{fontWeight:800,fontSize:14,marginBottom:4}}, item.objet||'—'),
+          div({style:{fontSize:12,color:C.muted}}, (item.reference?('Réf : '+item.reference+' · '):'')+"Maître d'ouvrage : "+(item.maitreOuvrage||'—')),
+          div({style:{display:'flex',gap:16,flexWrap:'wrap',marginTop:8,fontSize:12}},
+            div({},'Montant estimé : ',el('b',{},fmtN(+item.montantEstime||0)+' DH')),
+            di?div({},'Ouverture des plis : ',deadlineBadge(item)):null,
+            div({},'Statut : ',span({style:{background:(STCOL[item.statut]||C.muted)+'22',color:STCOL[item.statut]||C.muted,padding:'2px 10px',borderRadius:12,fontWeight:700}},item.statut||'—'))
+          )
+        ),
+        // Documents
+        div({},
+          div({style:{fontSize:12,fontWeight:800,color:C.navy,marginBottom:8}},'📄 DOCUMENTS (pré-remplis avec vos données)'),
+          div({style:{display:'flex',gap:8,flexWrap:'wrap'}},
+            docBtn('🧮 Estimation / Bordereau','btn-gray',()=>openEstimation(item, idx)),
+            docBtn('📊 Bordereau Excel','btn-green',()=>genEstimationExcel(item)),
+            docBtn("📄 Acte d'engagement (Word)",'btn-blue',()=>genActe(item)),
+            docBtn("📄 Déclaration sur l'honneur (Word)",'btn-blue',()=>genDeclaration(item)),
+            docBtn('📄 Lettre de soumission (Word)','btn-blue',()=>genLettreSoumission(item)),
+            docBtn('📄 Bordereau des pièces (Word)','btn-blue',()=>genBordereauPieces(item, cl))
+          )
+        ),
+        // Checklist
+        div({},
+          div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}},
+            div({style:{fontSize:12,fontWeight:800,color:C.navy}},'✅ LISTE DES PIÈCES À FOURNIR'),
+            div({style:{fontSize:12,color:C.muted}},'Prêtes : ',countEl)
+          ),
+          clBox,
+          div({style:{display:'flex',gap:8,marginTop:10}},
+            addInput,
+            btn('+ Ajouter','btn-gray',()=>{ if(!newLabel.trim())return; cl.push({label:newLabel.trim(),cat:'Autre',done:false}); newLabel=''; refresh(); },{style:{fontSize:12}})
+          )
+        ),
+        // Pied
+        div({style:{display:'flex',gap:10,justifyContent:'flex-end',flexWrap:'wrap',borderTop:'1px solid '+C.border,paddingTop:12}},
+          btn('✎ Modifier les infos','btn-gray',()=>openForm(item, idx)),
+          item.statut!=='Gagné'?btn('→ Convertir en projet','btn-blue',()=>convertToProject(item, idx)):null,
+          btn('💾 Enregistrer & fermer','btn-orange',()=>{ persist(); setState({modal:null}); notify('Dossier enregistré ✓'); })
+        )
+      );
+    }
+    function refresh(){ setState({modal:{title:"Dossier d'appel d'offres",content:build(),wide:true}}); }
+    refresh();
+  }
+
+  // ── Filtre + tri ──
+  let view = list.map((a,idx)=>({a,idx}));
+  if(Q.statut) view=view.filter(({a})=>a.statut===Q.statut);
+  view.sort((x,y)=>{
+    if(Q.sort==='deadline'){ const dx=x.a.dateOuverture||'9999-12-31', dy=y.a.dateOuverture||'9999-12-31'; return dx<dy?-1:dx>dy?1:0; }
+    if(Q.sort==='montant'){ return (+y.a.montantEstime||0)-(+x.a.montantEstime||0); }
+    if(Q.sort==='objet'){ return String(x.a.objet||'').localeCompare(String(y.a.objet||'')); }
+    return 0;
+  });
+
+  // ── Stats + alertes d'échéance ──
   const gagnes = list.filter(a=>a.statut==='Gagné').length;
   const perdus = list.filter(a=>a.statut==='Perdu').length;
+  const soumis = list.filter(a=>a.statut==='Soumis'||a.statut==='Gagné'||a.statut==='Perdu').length;
   const taux = (gagnes+perdus)>0 ? Math.round(gagnes/(gagnes+perdus)*100) : 0;
-  const stat=(label,val,color)=>div({style:{flex:1,minWidth:120,background:'#fff',border:'1px solid '+C.border,borderRadius:14,padding:'14px 16px'}},
+  const soon = list.filter(a=>{ const di=deadlineInfo(a); return di && di.diff>=0 && di.diff<=7 && a.statut!=='Gagné' && a.statut!=='Perdu'; });
+  const late = list.filter(a=>{ const di=deadlineInfo(a); return di && di.diff<0 && a.statut==='En préparation'; });
+  const stat=(label,val,color)=>div({style:{flex:1,minWidth:110,background:'#fff',border:'1px solid '+C.border,borderRadius:14,padding:'14px 16px'}},
     div({style:{fontSize:11,color:C.muted,fontWeight:700,textTransform:'uppercase'}},label),
     div({style:{fontSize:20,fontWeight:900,color,marginTop:4}},String(val)));
+
+  const countEl=span({style:{fontSize:12,color:C.muted}}, view.length+' résultat(s)');
+  const tbody=el('tbody',{});
+  const rowRefs=[];
+  const q0=(Q.search||'').toLowerCase().trim();
+  view.forEach(({a,idx})=>{
+    const match=((a.objet||'')+' '+(a.maitreOuvrage||'')+' '+(a.reference||'')+' '+(a.note||'')).toLowerCase();
+    const tr=el('tr',{style:{borderTop:'1px solid '+C.border,verticalAlign:'top',cursor:'pointer'},onclick:(e)=>{ if(!e.target.closest('button')) openDetail(a, idx); }},
+      el('td',{style:{padding:'10px 12px'}},
+        div({style:{fontWeight:700}},a.objet||'—'),
+        a.reference?div({style:{fontSize:11,color:C.muted}},'Réf : '+a.reference):null
+      ),
+      el('td',{style:{padding:'10px 12px'}},a.maitreOuvrage||'—'),
+      el('td',{style:{padding:'10px 12px'}},deadlineBadge(a)),
+      el('td',{style:{padding:'10px 12px',textAlign:'right'}},fmtN(+a.montantEstime||0)),
+      el('td',{style:{padding:'10px 12px'}},span({style:{background:(STCOL[a.statut]||C.muted)+'22',color:STCOL[a.statut]||C.muted,padding:'3px 10px',borderRadius:20,fontSize:11,fontWeight:700}},a.statut||'—')),
+      el('td',{style:{padding:'8px 12px',textAlign:'right',whiteSpace:'nowrap'}},
+        btn('📂 Ouvrir','btn-blue',()=>openDetail(a, idx),{style:{padding:'5px 10px',fontSize:12,marginBottom:4}}),
+        el('br',{}),
+        btn('✎','btn-gray',()=>openForm(a,idx),{style:{padding:'4px 8px',fontSize:12}}),
+        ' ',
+        btn('✕','btn-red',()=>{if(confirmDelete()){const n=list.slice();n.splice(idx,1);save(n);}},{style:{padding:'4px 8px',fontSize:12}})
+      )
+    );
+    if(q0 && !match.includes(q0)) tr.style.display='none';
+    tbody.appendChild(tr); rowRefs.push({tr,match});
+  });
+  if(!view.length) tbody.appendChild(el('tr',{},el('td',{colSpan:6,style:{padding:40,textAlign:'center',color:C.muted}},"Aucun appel d'offres — cliquez sur « + Nouvel appel d'offres »")));
+
+  const searchInput=Object.assign(el('input',{type:'search',placeholder:"🔎 Rechercher (objet, maître d'ouvrage, référence...)",value:Q.search||'',style:{flex:1,minWidth:200,padding:'10px 14px',border:'1px solid '+C.border,borderRadius:10,fontSize:13}}),
+    {oninput:e=>{ Q.search=e.target.value; const qq=e.target.value.toLowerCase().trim(); let shown=0; rowRefs.forEach(r=>{ const ok=!qq||r.match.includes(qq); r.tr.style.display=ok?'':'none'; if(ok)shown++; }); countEl.textContent=shown+' résultat(s)'; }});
+  const statutSel=(()=>{ const sel=el('select',{style:{padding:'10px 12px',border:'1px solid '+C.border,borderRadius:10,fontSize:13}}); const o0=el('option',{value:''},'Tous les statuts'); sel.appendChild(o0); STATUTS.forEach(st=>{const o=el('option',{value:st},st); if(Q.statut===st)o.selected=true; sel.appendChild(o);}); sel.onchange=e=>{Q.statut=e.target.value; render();}; return sel; })();
+  const sortSel=(()=>{ const sel=el('select',{style:{padding:'10px 12px',border:'1px solid '+C.border,borderRadius:10,fontSize:13}}); [['deadline','Trier : échéance proche'],['montant','Trier : montant ↓'],['objet','Trier : objet A-Z']].forEach(([v,lab])=>{const o=el('option',{value:v},lab); if(Q.sort===v)o.selected=true; sel.appendChild(o);}); sel.onchange=e=>{Q.sort=e.target.value; render();}; return sel; })();
+
   return div({},
     div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:10,marginBottom:6}},
       div({style:{fontSize:18,fontWeight:900}},"📋 Appels d'offres"),
       btn("+ Nouvel appel d'offres",'btn-orange',()=>openForm(null,null))
     ),
-    div({style:{color:C.muted,fontSize:12.5,marginBottom:18}},"Suivi des soumissions. Générez l'estimation (Excel) et l'acte d'engagement + déclaration sur l'honneur (Word)."),
-    div({style:{display:'flex',gap:14,flexWrap:'wrap',marginBottom:20}},
+    div({style:{color:C.muted,fontSize:12.5,marginBottom:16}},"Recherchez un appel d'offres, suivez les échéances, et générez tous les documents (Acte d'engagement, Déclaration, Bordereau Excel, Lettre de soumission...) pré-remplis avec vos données."),
+    (soon.length||late.length) ? div({style:{background:'#FFF7ED',border:'1px solid #FED7AA',borderRadius:12,padding:'12px 16px',marginBottom:16,fontSize:13,color:'#92400E'}},
+      late.length?div({style:{fontWeight:800,marginBottom:soon.length?6:0}},'⚠️ '+late.length+" appel(s) d'offres en préparation dont le délai est dépassé"):null,
+      soon.length?div({},'⏰ '+soon.length+" appel(s) d'offres à soumettre dans les 7 jours — "+soon.map(a=>esc(a.objet||'').slice(0,28)).slice(0,3).join(' · ')):null
+    ) : null,
+    div({style:{display:'flex',gap:14,flexWrap:'wrap',marginBottom:16}},
       stat('Total',list.length,C.navy),
       stat('Soumis',soumis,C.blue),
       stat('Gagnés',gagnes,C.green),
+      stat('Échéance ≤7j',soon.length,soon.length?C.orange:C.muted),
       stat('Taux réussite',taux+'%',C.orange)
     ),
+    div({style:{display:'flex',gap:10,flexWrap:'wrap',marginBottom:12,alignItems:'center'}},
+      searchInput, statutSel, sortSel, countEl
+    ),
     div({className:'card',style:{overflow:'auto'}},
-      el('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:13,minWidth:640}},
+      el('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:13,minWidth:720}},
         el('thead',{},el('tr',{style:{background:'#F4F6FA'}},
-          ...['Objet',"Maître d'ouvrage",'Montant est.','Statut','Documents',''].map((h,i)=>el('th',{style:{padding:'10px 12px',textAlign:(i===2)?'right':'left',fontSize:11,color:C.muted,textTransform:'uppercase'}},h)))),
-        el('tbody',{}, list.length? list.map((a,idx)=>
-          el('tr',{style:{borderTop:'1px solid '+C.border,verticalAlign:'top'}},
-            el('td',{style:{padding:'10px 12px',fontWeight:700}},a.objet||'—'),
-            el('td',{style:{padding:'10px 12px'}},a.maitreOuvrage||'—'),
-            el('td',{style:{padding:'10px 12px',textAlign:'right'}},fmtN(+a.montantEstime||0)),
-            el('td',{style:{padding:'10px 12px'}},span({style:{background:(STCOL[a.statut]||C.muted)+'22',color:STCOL[a.statut]||C.muted,padding:'3px 10px',borderRadius:20,fontSize:11,fontWeight:700}},a.statut||'—')),
-            el('td',{style:{padding:'8px 12px',whiteSpace:'nowrap'}},
-              btn('🧮 Estimation','btn-gray',()=>openEstimation(a,idx),{style:{padding:'4px 8px',fontSize:12,marginBottom:4}}),
-              el('br',{}),
-              btn('📄 Acte (Word)','btn-blue',()=>genActe(a),{style:{padding:'4px 8px',fontSize:12,marginBottom:4}}),
-              el('br',{}),
-              btn("📄 Déclaration (Word)",'btn-blue',()=>genDeclaration(a),{style:{padding:'4px 8px',fontSize:12}})
-            ),
-            el('td',{style:{padding:'8px 12px',textAlign:'right',whiteSpace:'nowrap'}},
-              btn('✎','btn-gray',()=>openForm(a,idx),{style:{padding:'4px 8px',fontSize:12,marginBottom:4}}),
-              el('br',{}),
-              a.statut!=='Gagné'?btn('→ Projet','btn-blue',()=>convertToProject(a,idx),{style:{padding:'4px 8px',fontSize:12,marginBottom:4}}):null,
-              a.statut!=='Gagné'?el('br',{}):null,
-              btn('✕','btn-red',()=>{if(confirmDelete()){const n=list.slice();n.splice(idx,1);save(n);}},{style:{padding:'4px 8px',fontSize:12}})
-            )
-          )
-        ) : [el('tr',{},el('td',{colSpan:6,style:{padding:40,textAlign:'center',color:C.muted}},"Aucun appel d'offres — cliquez sur « + Nouvel appel d'offres »"))])
+          ...['Objet',"Maître d'ouvrage",'Ouverture des plis','Montant est.','Statut','Actions'].map((h,i)=>el('th',{style:{padding:'10px 12px',textAlign:(i===3)?'right':'left',fontSize:11,color:C.muted,textTransform:'uppercase'}},h)))),
+        tbody
       )
     )
   );
