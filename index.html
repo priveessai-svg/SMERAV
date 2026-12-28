@@ -555,6 +555,15 @@ function div(attrs, ...children){ return el('div', attrs, ...children); }
 function span(attrs, ...children){ return el('span', attrs, ...children); }
 function btn(text, cls, onclick, extra={}){ return el('button',{className:'btn '+cls,onclick,...extra},text); }
 
+// Nombre saisi librement : accepte la virgule, ne reconstruit pas la ligne (le curseur reste en place)
+function parseNum(x){ if(typeof x==='number') return isFinite(x)?x:0; var n=parseFloat(String(x==null?'':x).replace(/[\s\u00a0\u202f]/g,'').replace(',', '.')); return isNaN(n)?0:n; }
+function numInput(initial, onChange, width){
+  var shown = (initial===0||initial==null||initial===''||initial==='0') ? '' : String(initial).replace('.',',');
+  var inp = el('input',{type:'text',inputmode:'decimal',value:shown,style:{width:(width||70),textAlign:'right'}});
+  inp.addEventListener('input', function(){ onChange(parseNum(inp.value)); });
+  return inp;
+}
+
 function modal(title, content, wide=false){
   const overlay = div({className:'modal-overlay',onclick:(e)=>{if(e.target===overlay)setState({modal:null});}},
     div({className:'modal'+(wide?' modal-wide':'')},
@@ -1198,7 +1207,7 @@ function showFactureForm(facture=null, idx=null){
   const lignesContainer = div({style:{marginTop:12}});
   const totalDiv = div({style:{textAlign:'right',marginTop:8,padding:'8px 0',borderTop:'1px solid #eee'}});
 
-  function calcTotal(){
+  function totalsOnly(){
     const ht = f.lignes.reduce((s,l)=>s+(l.qte||0)*(l.pu||0),0);
     const tva_val = ht*(f.tva||20)/100;
     const ttc = ht+tva_val;
@@ -1208,8 +1217,8 @@ function showFactureForm(facture=null, idx=null){
       <div style="font-size:12px;color:${C.muted}">TVA ${f.tva}%: <strong>${fmtN(tva_val)}</strong></div>
       <div style="font-size:16px;font-weight:900;color:${C.orange}">Net à Payer: ${fmt(ttc)}</div>
     `;
-    renderLignes();
   }
+  function calcTotal(){ totalsOnly(); renderLignes(); }
 
   function renderLignes(){
     lignesContainer.innerHTML='';
@@ -1219,18 +1228,20 @@ function showFactureForm(facture=null, idx=null){
           el('th',{style:{fontSize:10,padding:'6px 8px'}},h)
         )
       )),
-      el('tbody',{},...f.lignes.map((l,i)=>
-        el('tr',{},
-          el('td',{style:{padding:'4px'}},Object.assign(el('input',{value:l.ref||'',style:{width:60}}),{oninput:e=>{f.lignes[i].ref=e.target.value;}})),
-          el('td',{style:{padding:'4px'}},Object.assign(el('input',{value:l.designation||'',style:{width:200}}),{oninput:e=>{f.lignes[i].designation=e.target.value;}})),
-          el('td',{style:{padding:'4px'}},Object.assign(el('input',{type:'number',value:l.qte||0,style:{width:60}}),{oninput:e=>{f.lignes[i].qte=+e.target.value;calcTotal();}})),
-          el('td',{style:{padding:'4px'}},Object.assign(el('input',{value:l.unite||'',style:{width:50}}),{oninput:e=>{f.lignes[i].unite=e.target.value;}})),
-          el('td',{style:{padding:'4px'}},Object.assign(el('input',{type:'number',value:l.pu||0,style:{width:80}}),{oninput:e=>{f.lignes[i].pu=+e.target.value;calcTotal();}})),
-          el('td',{style:{padding:'6px 8px',fontWeight:700}},fmtN((l.qte||0)*(l.pu||0))),
-          el('td',{style:{padding:'6px 8px',color:C.orange}},fmtN((l.qte||0)*(l.pu||0)*(1+(f.tva||20)/100))),
+      el('tbody',{},...f.lignes.map((l,i)=>{
+        const mHT=el('td',{style:{padding:'6px 8px',fontWeight:700}},fmtN((l.qte||0)*(l.pu||0)));
+        const mTTC=el('td',{style:{padding:'6px 8px',color:C.orange}},fmtN((l.qte||0)*(l.pu||0)*(1+(f.tva||20)/100)));
+        const upd=()=>{mHT.textContent=fmtN((l.qte||0)*(l.pu||0));mTTC.textContent=fmtN((l.qte||0)*(l.pu||0)*(1+(f.tva||20)/100));totalsOnly();};
+        return el('tr',{},
+          el('td',{style:{padding:'4px'}},Object.assign(el('input',{value:l.ref||'',style:{width:60}}),{oninput:e=>{l.ref=e.target.value;}})),
+          el('td',{style:{padding:'4px'}},Object.assign(el('input',{value:l.designation||'',style:{width:200}}),{oninput:e=>{l.designation=e.target.value;}})),
+          el('td',{style:{padding:'4px'}},numInput(l.qte||0,v=>{l.qte=v;upd();},60)),
+          el('td',{style:{padding:'4px'}},Object.assign(el('input',{value:l.unite||'',style:{width:50}}),{oninput:e=>{l.unite=e.target.value;}})),
+          el('td',{style:{padding:'4px'}},numInput(l.pu||0,v=>{l.pu=v;upd();},80)),
+          mHT, mTTC,
           el('td',{},el('button',{style:{background:'#FEE2E2',color:C.red,border:'none',borderRadius:4,padding:'3px 8px',cursor:'pointer'},onclick:()=>{f.lignes.splice(i,1);calcTotal();}}, '✕'))
-        )
-      ))
+        );
+      }))
     ));
   }
   calcTotal();
@@ -3342,13 +3353,13 @@ function renderAppelsOffres(){
     const lignes = (item.lignes||[]).map(l=>({...l}));
     function persist(){ const next=list.slice(); next[idx]={...item, lignes:lignes.map(l=>({...l}))}; save(next); }
     function build(){
-      const t={ht:lignes.reduce((a,l)=>a+(+l.qte||0)*(+l.pu||0),0)}; t.tva=t.ht*0.2; t.ttc=t.ht*1.2;
+      const estTot=()=>{const h=lignes.reduce((a,l)=>a+(+l.qte||0)*(+l.pu||0),0);return{ht:h,tva:h*0.2,ttc:h*1.2};}; const t=estTot(); const bHT=el('b',{},fmtN(t.ht)), bTVA=el('b',{},fmtN(t.tva)), bTTC=el('b',{},fmtN(t.ttc)); const estUpd=()=>{const x=estTot();bHT.textContent=fmtN(x.ht);bTVA.textContent=fmtN(x.tva);bTTC.textContent=fmtN(x.ttc);};
       const rows=lignes.map((l,i)=>el('tr',{style:{borderTop:'1px solid '+C.border}},
         el('td',{style:{padding:'4px',textAlign:'center',color:C.muted}},String(i+1)),
         el('td',{style:{padding:'4px'}},Object.assign(el('input',{value:l.designation||'',style:{width:'100%'}}),{oninput:e=>l.designation=e.target.value})),
         el('td',{style:{padding:'4px',width:60}},Object.assign(el('input',{value:l.unite||'',style:{width:'100%'}}),{oninput:e=>l.unite=e.target.value})),
-        el('td',{style:{padding:'4px',width:80}},Object.assign(el('input',{type:'number',value:l.qte||0,style:{width:'100%',textAlign:'right'}}),{oninput:e=>l.qte=+e.target.value})),
-        el('td',{style:{padding:'4px',width:90}},Object.assign(el('input',{type:'number',value:l.pu||0,style:{width:'100%',textAlign:'right'}}),{oninput:e=>l.pu=+e.target.value})),
+        el('td',{style:{padding:'4px',width:80}},numInput(l.qte||0,v=>{l.qte=v;estUpd();},'100%')),
+        el('td',{style:{padding:'4px',width:90}},numInput(l.pu||0,v=>{l.pu=v;estUpd();},'100%')),
         el('td',{style:{padding:'4px',width:30,textAlign:'center'}},btn('✕','btn-red',()=>{lignes.splice(i,1);refresh();},{style:{padding:'2px 6px',fontSize:11}}))
       ));
       return div({style:{display:'flex',flexDirection:'column',gap:12}},
@@ -3361,9 +3372,9 @@ function renderAppelsOffres(){
         ),
         btn('+ Ajouter une ligne','btn-gray',()=>{lignes.push({designation:'',unite:'U',qte:1,pu:0});refresh();},{style:{alignSelf:'flex-start',fontSize:12}}),
         div({style:{display:'flex',justifyContent:'flex-end',gap:20,fontSize:13,borderTop:'1px solid '+C.border,paddingTop:10}},
-          div({},'Total HT : ',el('b',{},fmtN(t.ht))),
-          div({},'TVA 20% : ',el('b',{},fmtN(t.tva))),
-          div({style:{color:C.orange}},'TTC : ',el('b',{},fmtN(t.ttc)))
+          div({},'Total HT : ',bHT),
+          div({},'TVA 20% : ',bTVA),
+          div({style:{color:C.orange}},'TTC : ',bTTC)
         ),
         div({style:{display:'flex',gap:10,justifyContent:'flex-end',flexWrap:'wrap'}},
           btn('Fermer','btn-gray',()=>openDetail(item, idx)),
@@ -3812,24 +3823,27 @@ function showDevisForm(devis, idx){
   let f = devis ? {...devis, lignes:(devis.lignes||[]).map(l=>({...l}))} : {num:nextNum,date:today(),client:'',tva:20,objet:'',validite:30,statut:'En attente',lignes:[]};
   const lignesContainer=div({});
   const totalDiv=div({style:{textAlign:'right',marginTop:8,padding:'8px 0',borderTop:'1px solid #eee'}});
-  function calcTotal(){
+  function totalsOnly(){
     const ht=f.lignes.reduce((s,l)=>s+(l.qte||0)*(l.pu||0),0);
     f.montantHT=ht;f.montantTVA=ht*f.tva/100;f.montantTTC=ht*(1+f.tva/100);
     totalDiv.innerHTML=`<div style="font-size:12px;color:#6B7A99">HT: <strong>${fmtN(ht)}</strong> · TVA: <strong>${fmtN(f.montantTVA)}</strong></div><div style="font-size:16px;font-weight:900;color:#E8730A">Total TTC: ${fmt(f.montantTTC)}</div>`;
-    renderLignes();
   }
+  function calcTotal(){ totalsOnly(); renderLignes(); }
   function renderLignes(){
     lignesContainer.innerHTML='';
     lignesContainer.appendChild(el('table',{},
       el('thead',{},el('tr',{},...['Désignation','Qté','Unité','P.U. HT','Montant HT',''].map(h=>el('th',{style:{fontSize:10,padding:'5px 8px'}},h)))),
-      el('tbody',{},...f.lignes.map((l,i)=>el('tr',{},
-        el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.designation||'',style:{width:200}}),{oninput:e=>f.lignes[i].designation=e.target.value})),
-        el('td',{style:{padding:'3px'}},Object.assign(el('input',{type:'number',value:l.qte||1,style:{width:60}}),{oninput:e=>{f.lignes[i].qte=+e.target.value;calcTotal();}})),
-        el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.unite||'U',style:{width:50}}),{oninput:e=>f.lignes[i].unite=e.target.value})),
-        el('td',{style:{padding:'3px'}},Object.assign(el('input',{type:'number',value:l.pu||0,style:{width:80}}),{oninput:e=>{f.lignes[i].pu=+e.target.value;calcTotal();}})),
-        el('td',{style:{padding:'5px 8px',fontWeight:700}},fmtN((l.qte||0)*(l.pu||0))),
+      el('tbody',{},...f.lignes.map((l,i)=>{
+        const mHT=el('td',{style:{padding:'5px 8px',fontWeight:700}},fmtN((l.qte||0)*(l.pu||0)));
+        const upd=()=>{mHT.textContent=fmtN((l.qte||0)*(l.pu||0));totalsOnly();};
+        return el('tr',{},
+        el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.designation||'',style:{width:200}}),{oninput:e=>l.designation=e.target.value})),
+        el('td',{style:{padding:'3px'}},numInput(l.qte||1,v=>{l.qte=v;upd();},60)),
+        el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.unite||'U',style:{width:50}}),{oninput:e=>l.unite=e.target.value})),
+        el('td',{style:{padding:'3px'}},numInput(l.pu||0,v=>{l.pu=v;upd();},80)),
+        mHT,
         el('td',{},el('button',{style:{background:'#FEE2E2',color:'#EF4444',border:'none',borderRadius:4,padding:'3px 8px',cursor:'pointer'},onclick:()=>{f.lignes.splice(i,1);calcTotal();}},'✕'))
-      )))
+      );}))
     ));
   }
   calcTotal();
@@ -3965,24 +3979,27 @@ function renderCotations(){
       {id:Date.now(), num:nextNum, date:today(), client:'', contact:'', tel:'', email:'', refAffaire:'', objet:'', suiviPar:'',
        validite:'Une semaine', delai:'À convenir', reglement:'', transport:'', tva:20, lignes:[]};
     const lC=div({}); const tD=div({style:{textAlign:'right',marginTop:8,padding:'8px 0',borderTop:'1px solid #eee'}});
-    function cT(){
+    function tOnly(){
       const ht=f.lignes.reduce((s,l)=>s+(+l.qte||0)*(+l.pu||0),0);
       f.montantHT=ht; f.montantTVA=ht*f.tva/100; f.montantTTC=ht*(1+f.tva/100);
       tD.innerHTML=`<div style="font-size:12px;color:#6B7A99">HT: <strong>${fmtN(ht)}</strong> · TVA: <strong>${fmtN(f.montantTVA)}</strong></div><div style="font-size:16px;font-weight:900;color:#E8730A">Total TTC: ${fmt(f.montantTTC)}</div>`;
-      rL();
     }
+    function cT(){ tOnly(); rL(); }
     function rL(){
       lC.innerHTML='';
       lC.appendChild(el('table',{},
         el('thead',{},el('tr',{},...['Désignation','Quantité','Unité','P.U. HT','Montant HT',''].map(h=>el('th',{style:{fontSize:10,padding:'5px 8px'}},h)))),
-        el('tbody',{},...f.lignes.map((l,i)=>el('tr',{},
-          el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.designation||'',style:{width:200}}),{oninput:e=>f.lignes[i].designation=e.target.value})),
-          el('td',{style:{padding:'3px'}},Object.assign(el('input',{type:'number',value:l.qte||1,style:{width:70}}),{oninput:e=>{f.lignes[i].qte=+e.target.value;cT();}})),
-          el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.unite||'U',style:{width:55}}),{oninput:e=>f.lignes[i].unite=e.target.value})),
-          el('td',{style:{padding:'3px'}},Object.assign(el('input',{type:'number',value:l.pu||0,style:{width:85}}),{oninput:e=>{f.lignes[i].pu=+e.target.value;cT();}})),
-          el('td',{style:{padding:'5px 8px',fontWeight:700}},fmtN((l.qte||0)*(l.pu||0))),
+        el('tbody',{},...f.lignes.map((l,i)=>{
+          const mHT=el('td',{style:{padding:'5px 8px',fontWeight:700}},fmtN((l.qte||0)*(l.pu||0)));
+          const upd=()=>{mHT.textContent=fmtN((l.qte||0)*(l.pu||0));tOnly();};
+          return el('tr',{},
+          el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.designation||'',style:{width:200}}),{oninput:e=>l.designation=e.target.value})),
+          el('td',{style:{padding:'3px'}},numInput(l.qte||1,v=>{l.qte=v;upd();},70)),
+          el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.unite||'U',style:{width:55}}),{oninput:e=>l.unite=e.target.value})),
+          el('td',{style:{padding:'3px'}},numInput(l.pu||0,v=>{l.pu=v;upd();},85)),
+          mHT,
           el('td',{},el('button',{style:{background:'#FEE2E2',color:'#EF4444',border:'none',borderRadius:4,padding:'3px 8px',cursor:'pointer'},onclick:()=>{f.lignes.splice(i,1);cT();}},'✕'))
-        )))
+        );}))
       ));
     }
     cT();
@@ -4184,7 +4201,7 @@ function renderBonsLivraison(){
         let f = item ? {...item, lignes:(item.lignes||[]).map(l=>({...l}))} : {num:'BL-'+String(bls.length+1).padStart(4,'0'),date:today(),client:'',objet:'',lignes:[]};
         const titre = item?'Modifier Bon de Livraison':'Nouveau Bon de Livraison';
         const lC=div({});
-        function rL(){lC.innerHTML='';lC.appendChild(el('table',{},el('thead',{},el('tr',{},...['Désignation','Qté','Unité',''].map(h=>el('th',{style:{padding:'5px 8px',fontSize:10}},h)))),el('tbody',{},...f.lignes.map((l,i)=>el('tr',{},el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.designation||'',style:{width:200}}),{oninput:e=>f.lignes[i].designation=e.target.value})),el('td',{style:{padding:'3px'}},Object.assign(el('input',{type:'number',value:l.qte||1,style:{width:60}}),{oninput:e=>f.lignes[i].qte=+e.target.value})),el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.unite||'U',style:{width:50}}),{oninput:e=>f.lignes[i].unite=e.target.value})),el('td',{},el('button',{style:{background:'#FEE2E2',color:'#EF4444',border:'none',borderRadius:4,padding:'3px 8px',cursor:'pointer'},onclick:()=>{f.lignes.splice(i,1);rL();}},'✕')))))));}
+        function rL(){lC.innerHTML='';lC.appendChild(el('table',{},el('thead',{},el('tr',{},...['Désignation','Qté','Unité',''].map(h=>el('th',{style:{padding:'5px 8px',fontSize:10}},h)))),el('tbody',{},...f.lignes.map((l,i)=>el('tr',{},el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.designation||'',style:{width:200}}),{oninput:e=>f.lignes[i].designation=e.target.value})),el('td',{style:{padding:'3px'}},numInput(l.qte||1,v=>{f.lignes[i].qte=v;},60)),el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.unite||'U',style:{width:50}}),{oninput:e=>f.lignes[i].unite=e.target.value})),el('td',{},el('button',{style:{background:'#FEE2E2',color:'#EF4444',border:'none',borderRadius:4,padding:'3px 8px',cursor:'pointer'},onclick:()=>{f.lignes.splice(i,1);rL();}},'✕')))))));}
         rL();
         const fEl=div({style:{display:'flex',flexDirection:'column',gap:12}},
           div({className:'grid-2'},
@@ -4379,7 +4396,7 @@ function renderCatalogue(){
         div({},el('label',{className:'lbl'},'Unité'),Object.assign(el('input',{value:f.unite||'U'}),{oninput:e=>f.unite=e.target.value})),
       ),
       div({},el('label',{className:'lbl'},'Désignation *'),Object.assign(el('input',{value:f.designation||''}),{oninput:e=>f.designation=e.target.value})),
-      div({},el('label',{className:'lbl'},'Prix Unitaire HT (MAD)'),Object.assign(el('input',{type:'number',value:f.pu||0}),{oninput:e=>f.pu=+e.target.value})),
+      div({},el('label',{className:'lbl'},'Prix Unitaire HT (MAD)'),numInput(f.pu||0,v=>{f.pu=v;},'100%')),
       div({style:{display:'flex',gap:10,justifyContent:'flex-end'}},
         btn('Annuler','btn-gray',()=>setState({modal:null})),
         btn('Enregistrer','btn-orange',()=>{
@@ -4636,7 +4653,7 @@ function renderBonsReception(){
         el('thead',{},el('tr',{},...['Désignation','Qté','Unité',''].map(h=>el('th',{style:{fontSize:10,padding:'5px'}},h)))),
         el('tbody',{},...f.lignes.map((l,i)=>el('tr',{},
           el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.designation||'',style:{width:200}}),{oninput:e=>f.lignes[i].designation=e.target.value})),
-          el('td',{style:{padding:'3px'}},Object.assign(el('input',{type:'number',value:l.qte||1,style:{width:60}}),{oninput:e=>f.lignes[i].qte=+e.target.value})),
+          el('td',{style:{padding:'3px'}},numInput(l.qte||1,v=>{f.lignes[i].qte=v;},60)),
           el('td',{style:{padding:'3px'}},Object.assign(el('input',{value:l.unite||'U',style:{width:50}}),{oninput:e=>f.lignes[i].unite=e.target.value})),
           el('td',{},el('button',{style:{background:'#FEE2E2',color:'#EF4444',border:'none',borderRadius:4,padding:'3px 7px',cursor:'pointer'},onclick:()=>{f.lignes.splice(i,1);rL();}},'✕'))
         )))
