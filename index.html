@@ -106,7 +106,7 @@ function fmtGrouped(n){
   const neg = n<0; n = Math.abs(n);
   const fixed = n.toFixed(2);
   const parts = fixed.split('.');
-  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g,' ');
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0'); // espace insécable: le nombre ne se coupe jamais sur 2 lignes
   return (neg?'-':'') + parts[0] + ',' + parts[1];
 }
 function fmt(n){ return fmtGrouped(n)+' MAD'; }
