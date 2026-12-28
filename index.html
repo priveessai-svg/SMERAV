@@ -563,6 +563,25 @@ function numInput(initial, onChange, width){
   inp.addEventListener('input', function(){ onChange(parseNum(inp.value)); });
   return inp;
 }
+// Compresse une image (data URL) pour rester léger
+function compressImg(dataUrl, maxDim, quality, cb){
+  try{
+    var img=new Image();
+    img.onload=function(){
+      try{
+        var w=img.width,h=img.height; maxDim=maxDim||1654;
+        if(w>maxDim||h>maxDim){var r=Math.min(maxDim/w,maxDim/h);w=Math.round(w*r);h=Math.round(h*r);}
+        var cv=document.createElement('canvas');cv.width=w;cv.height=h;
+        var cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,w,h);cx.drawImage(img,0,0,w,h);
+        var q=quality||0.72,out=cv.toDataURL('image/jpeg',q);
+        while(out.length>1100*1024&&q>0.4){q-=0.1;out=cv.toDataURL('image/jpeg',q);}
+        cb(out);
+      }catch(e){ cb(dataUrl); }
+    };
+    img.onerror=function(){ cb(dataUrl); };
+    img.src=dataUrl;
+  }catch(e){ cb(dataUrl); }
+}
 
 function modal(title, content, wide=false){
   const overlay = div({className:'modal-overlay',onclick:(e)=>{if(e.target===overlay)setState({modal:null});}},
@@ -750,6 +769,8 @@ function printDoc(htmlContent, title, opts={}){
     doc.open();
     var _hasHeader = !!(opts.headerHTML && String(opts.headerHTML).trim());
     var _hasFooter = !!(opts.footerHTML && String(opts.footerHTML).trim());
+    var _fullImg = (s.enTeteActif!==false) ? (s.enTeteFullImg||'') : '';
+    var _useFull = !!_fullImg;
     var _hasHF = _hasHeader || _hasFooter;
     doc.write('<!DOCTYPE html><html><head><title>'+xlName+'</title>');
     doc.write('<style>');
@@ -779,13 +800,19 @@ function printDoc(htmlContent, title, opts={}){
     doc.write('<scr'+'ipt>'+excelScript+'<\/scr'+'ipt>');
     var _pageMargin = opts.margin || (opts.fullBleed?'0':'30mm 15mm 30mm 15mm');
     if(!_hasHF && /^\s*(6|8|10)mm/.test(_pageMargin)){ _pageMargin = '22mm 15mm 22mm 15mm'; }
-    if(_hasHF){
+    if(_hasHF || _useFull){
       var _m = (opts.margin||'6mm 12mm 6mm 12mm').split(/\s+/);
       var _mt=_m[0]||'6mm', _mr=_m[1]||'12mm', _mb=_m[2]||_m[0]||'6mm', _ml=_m[3]||_m[1]||'12mm';
-      doc.write('<style>.pf-src{position:absolute;left:-9999px;top:0;width:calc(210mm - '+_ml+' - '+_mr+');} .pf-sheet{width:210mm;height:296mm;padding:'+_mt+' '+_mr+' '+_mb+' '+_ml+';display:flex;flex-direction:column;overflow:hidden;page-break-after:always;background:#fff;} .pf-sheet:last-child{page-break-after:auto;} .pf-head{flex:0 0 auto;} .pf-body{flex:1 1 auto;overflow:hidden;} .pf-foot{flex:0 0 auto;} .pf-pagenum{text-align:right;font-size:9px;color:#444;padding:2px 0;} .pf-head img,.pf-foot img{max-width:100%;display:block;} @media print{.pf-src{display:none!important;} .pf-sheet{box-shadow:none!important;margin:0!important;}} @media screen{.pf-sheet{margin:0 auto 10px;box-shadow:0 0 6px rgba(0,0,0,.2);}}</style>');
+      if(_useFull){
+        _mt=((s.enTeteMargeHaut!=null?s.enTeteMargeHaut:40))+'mm';
+        _mb=((s.enTeteMargeBas!=null?s.enTeteMargeBas:30))+'mm';
+        _ml=_mr=((s.enTeteMargeCote!=null?s.enTeteMargeCote:16))+'mm';
+      }
+      var _sheetBg = _useFull ? ('#fff url("'+_fullImg+'") no-repeat top left / 210mm 296mm border-box') : '#fff';
+      doc.write('<style>.pf-src{position:absolute;left:-9999px;top:0;width:calc(210mm - '+_ml+' - '+_mr+');} .pf-sheet{width:210mm;height:296mm;padding:'+_mt+' '+_mr+' '+_mb+' '+_ml+';display:flex;flex-direction:column;overflow:hidden;page-break-after:always;background:'+_sheetBg+';} .pf-sheet:last-child{page-break-after:auto;} .pf-head{flex:0 0 auto;} .pf-body{flex:1 1 auto;overflow:hidden;} .pf-foot{flex:0 0 auto;} .pf-pagenum{text-align:right;font-size:9px;color:#444;padding:2px 0;} .pf-head img,.pf-foot img{max-width:100%;display:block;} @media print{.pf-src{display:none!important;} .pf-sheet{box-shadow:none!important;margin:0!important;}} @media screen{.pf-sheet{margin:0 auto 10px;box-shadow:0 0 6px rgba(0,0,0,.2);}}</style>');
       doc.write('<div class="pf-src" id="main">'+htmlContent+'</div>');
       doc.write('<div id="pf-out"></div>');
-      var _pf = 'var HDR='+JSON.stringify(opts.headerHTML||'')+';var FTR='+JSON.stringify(opts.footerHTML||'')+';'
+      var _pf = 'var HDR='+JSON.stringify(_useFull?'':(opts.headerHTML||''))+';var FTR='+JSON.stringify(_useFull?'':(opts.footerHTML||''))+';'
         + 'function imgsReady(cb){var imgs=[].slice.call(document.images);var p=imgs.filter(function(i){return !i.complete;});if(!p.length){cb();return;}var left=p.length,done=false;function fin(){if(done)return;if(--left<=0){done=true;cb();}}p.forEach(function(i){i.addEventListener("load",fin);i.addEventListener("error",fin);});setTimeout(function(){if(!done){done=true;cb();}},2000);}'
         + 'function doPaginate(){var src=document.getElementById("main");var out=document.getElementById("pf-out");'
         + 'var root=(src.children.length===1&&src.firstElementChild&&src.firstElementChild.tagName==="DIV")?src.firstElementChild:src;'
@@ -1556,6 +1583,36 @@ function renderParametres(){
         (!(s.enTeteHeaderImg||s.enTeteFooterImg) && s.enTeteActif!==false)
           ? div({style:{marginTop:8,fontSize:11,color:'#6B7A99'}},'Sans image → le logo + nom seront utilisés comme en-tête')
           : null
+      ),
+      div({style:{borderTop:'1px solid #E5E9F2',paddingTop:24,marginTop:24}},
+        div({style:{fontSize:11,fontWeight:700,color:'#6B7A99',textTransform:'uppercase',letterSpacing:1,marginBottom:10}},'PAPIER À EN-TÊTE — PAGE ENTIÈRE (1 seule image)'),
+        div({style:{fontSize:12,color:'#6B7A99',marginBottom:14}},"Uploadez UNE seule image de votre papier à en-tête complet (en-tête + logo au centre + pied de page). Elle sera appliquée comme fond de CHAQUE page imprimée, et le contenu s'écrira au milieu. Si vous mettez cette image, elle remplace les deux bandes du haut/bas."),
+        div({style:{width:'220px',border:'2px dashed #E5E9F2',borderRadius:12,background:'#F8FAFD',overflow:'hidden',marginBottom:10,minHeight:'140px',display:'flex',alignItems:'center',justifyContent:'center'}},
+          s.enTeteFullImg
+            ? div({style:{width:'100%',position:'relative'}},
+                Object.assign(el('img',{src:s.enTeteFullImg,style:{width:'100%',objectFit:'contain',display:'block'}})),
+                el('button',{onclick:()=>{s.enTeteFullImg=null;setState({settings:s});saveSettings();notify('Image page entière supprimée');},
+                  style:{position:'absolute',top:'8px',right:'8px',width:'28px',height:'28px',borderRadius:'50%',background:'#EF4444',color:'#fff',border:'2px solid #fff',fontSize:'14px',fontWeight:900,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',boxShadow:'0 2px 6px rgba(0,0,0,0.3)',zIndex:10}},'✕')
+              )
+            : div({style:{textAlign:'center',padding:16,color:'#6B7A99',fontSize:12}},'Aucune image')
+        ),
+        el('label',{style:{cursor:'pointer',color:C.blue,fontSize:12,fontWeight:700,display:'inline-flex',alignItems:'center',gap:8,background:'#EFF6FF',padding:'8px 16px',borderRadius:8,marginBottom:16}},
+          '📤 Uploader la page entière',
+          Object.assign(el('input',{type:'file',accept:'image/*',style:{display:'none'}}),{
+            onchange:e=>{
+              const file=e.target.files[0]; if(!file)return;
+              const r=new FileReader();
+              r.onload=ev=>{ compressImg(ev.target.result,1654,0.72,function(out){ s.enTeteFullImg=out; setState({settings:s}); saveSettings(); notify('Papier à en-tête (page entière) enregistré ✓'); }); };
+              r.readAsDataURL(file);
+            }
+          })
+        ),
+        s.enTeteFullImg ? div({style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:12,marginBottom:8,maxWidth:420}},
+          div({},el('label',{className:'lbl'},'Marge haut (mm)'),numInput((s.enTeteMargeHaut!=null?s.enTeteMargeHaut:40),v=>{s.enTeteMargeHaut=v;saveSettings();},'100%')),
+          div({},el('label',{className:'lbl'},'Marge bas (mm)'),numInput((s.enTeteMargeBas!=null?s.enTeteMargeBas:30),v=>{s.enTeteMargeBas=v;saveSettings();},'100%')),
+          div({},el('label',{className:'lbl'},'Marge côtés (mm)'),numInput((s.enTeteMargeCote!=null?s.enTeteMargeCote:16),v=>{s.enTeteMargeCote=v;saveSettings();},'100%'))
+        ) : null,
+        s.enTeteFullImg ? div({style:{fontSize:11,color:'#6B7A99',lineHeight:1.6}},"\ud83d\udca1 Ajustez les marges si le texte touche l'en-tête ou le pied : augmentez « haut » pour descendre le texte, « bas » pour le remonter.") : null
       ),
       div({style:{borderTop:'1px solid #E5E9F2',paddingTop:24,marginTop:24}},
         div({style:{fontSize:11,fontWeight:700,color:'#6B7A99',textTransform:'uppercase',letterSpacing:1,marginBottom:16}},'CACHET DE LA SOCIÉTÉ'),
