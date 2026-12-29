@@ -1524,7 +1524,7 @@ function renderParametres(){
           Object.assign(el('textarea',{rows:3,style:{resize:'vertical',fontStyle:'italic',fontWeight:700,width:'100%'}},s.enTete||''),{oninput:e=>s.enTete=e.target.value})
         )
       ),
-      div({style:{borderTop:'1px solid #E5E9F2',paddingTop:24}},
+      (s.enTeteFullImg ? null : div({style:{borderTop:'1px solid #E5E9F2',paddingTop:24}},
         div({style:{fontSize:11,fontWeight:700,color:'#6B7A99',textTransform:'uppercase',letterSpacing:1,marginBottom:16}},'PAPIER À EN-TÊTE (HEADER + FOOTER SÉPARÉS)'),
         div({style:{fontSize:12,color:'#6B7A99',marginBottom:14}},"Uploadez séparément la bande du HAUT (logo/nom) et la bande du BAS (RC/IF/ICE...) de votre papier à en-tête — pas l'image de la page entière. Chacune sera affichée à sa taille réelle, en haut et en bas de chaque page imprimée."),
 
@@ -1584,7 +1584,7 @@ function renderParametres(){
         (!(s.enTeteHeaderImg||s.enTeteFooterImg) && s.enTeteActif!==false)
           ? div({style:{marginTop:8,fontSize:11,color:'#6B7A99'}},'Sans image → le logo + nom seront utilisés comme en-tête')
           : null
-      ),
+      )),
       div({style:{borderTop:'1px solid #E5E9F2',paddingTop:24,marginTop:24}},
         div({style:{fontSize:11,fontWeight:700,color:'#6B7A99',textTransform:'uppercase',letterSpacing:1,marginBottom:10}},'PAPIER À EN-TÊTE — PAGE ENTIÈRE (1 seule image)'),
         div({style:{fontSize:12,color:'#6B7A99',marginBottom:14}},"Uploadez UNE seule image de votre papier à en-tête complet (en-tête + logo au centre + pied de page). Elle sera appliquée comme fond de CHAQUE page imprimée, et le contenu s'écrira au milieu. Si vous mettez cette image, elle remplace les deux bandes du haut/bas."),
@@ -1613,7 +1613,11 @@ function renderParametres(){
           div({},el('label',{className:'lbl'},'Marge bas (mm)'),numInput((s.enTeteMargeBas!=null?s.enTeteMargeBas:30),v=>{s.enTeteMargeBas=v;saveSettings();},'100%')),
           div({},el('label',{className:'lbl'},'Marge côtés (mm)'),numInput((s.enTeteMargeCote!=null?s.enTeteMargeCote:16),v=>{s.enTeteMargeCote=v;saveSettings();},'100%'))
         ) : null,
-        s.enTeteFullImg ? div({style:{fontSize:11,color:'#6B7A99',lineHeight:1.6}},"\ud83d\udca1 Ajustez les marges si le texte touche l'en-tête ou le pied : augmentez « haut » pour descendre le texte, « bas » pour le remonter.") : null
+        s.enTeteFullImg ? div({style:{fontSize:11,color:'#6B7A99',lineHeight:1.6}},"\ud83d\udca1 Ajustez les marges si le texte touche l'en-tête ou le pied : augmentez « haut » pour descendre le texte, « bas » pour le remonter.") : null,
+        s.enTeteFullImg ? div({style:{display:'flex',alignItems:'center',gap:10,marginTop:16,paddingTop:14,borderTop:'1px solid #F0F2F6'}},
+          Object.assign(el('input',{type:'checkbox'}),{checked:s.enTeteActif!==false,onchange:e=>{s.enTeteActif=e.target.checked;setState({settings:s});saveSettings();}}),
+          div({style:{fontSize:13,fontWeight:700,color:s.enTeteActif!==false?'#16a34a':'#6B7A99'}}, s.enTeteActif!==false ? '✓ Afficher l\'en-tête sur les documents imprimés' : 'En-tête masqué sur les documents')
+        ) : null
       ),
       div({style:{borderTop:'1px solid #E5E9F2',paddingTop:24,marginTop:24}},
         div({style:{fontSize:11,fontWeight:700,color:'#6B7A99',textTransform:'uppercase',letterSpacing:1,marginBottom:12}},'COLONNE N° PRIX'),
